@@ -233,8 +233,28 @@ class View {
         return it[index];
     }
 
+    template<typename SliceT>
+    static constexpr void validate_slice(const SliceT& slice) {
+        if (slice.begin < 0) {
+            throw std::invalid_argument("slice begin must not be negative");
+        }
+        if (slice.stride <= 0) {
+            throw std::invalid_argument("slice stride must be positive");
+        }
+    }
+
+    template<std::size_t c, typename std::enable_if<c == dim, int>::type = 0>
+    constexpr void validate_slices() {}
+
+    template<std::size_t c, typename std::enable_if<c < dim, int>::type = 0>
+    constexpr void validate_slices() {
+        validate_slice(std::get<c>(dims));
+        validate_slices<c + 1>();
+    }
+
     template<std::size_t c, typename... Args>
     void initialize_slices(const Slice& i, Args&&... args) {
+        validate_slice(i);
         std::get<c>(dims) = i;
         initialize_slices<c + 1>(std::forward<Args>(args)...);
     }
@@ -325,7 +345,7 @@ class View {
     View(const View&) = delete;
     View(View&&) noexcept = default;
     View& operator=(View&&) noexcept = default;
-    constexpr View(Iterator it_p, std::array<Slice, dim> dims_p) : dims(std::move(dims_p)), it(std::move(it_p)) {}
+    constexpr View(Iterator it_p, std::array<Slice, dim> dims_p) : dims(std::move(dims_p)), it(std::move(it_p)) { validate_slices<0>(); }
 
     template<typename... Args, typename detail::only_for_sizes<Args...>* = nullptr>
     explicit constexpr View(Iterator it_p, Args&&... args) : it(std::move(it_p)) {
