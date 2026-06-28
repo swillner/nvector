@@ -76,7 +76,7 @@ class View {
         View* view = nullptr;
         std::array<std::size_t, dim> pos_m;
         std::size_t total_index = 0;
-        const std::size_t end_index = 0;
+        std::size_t end_index = 0;
         constexpr iterator(View* view_p, std::array<std::size_t, dim> pos_p, std::size_t total_index_p, std::size_t end_index_p)
             : view(view_p), pos_m(pos_p), total_index(total_index_p), end_index(end_index_p){};
 
@@ -99,10 +99,15 @@ class View {
         constexpr std::size_t get_index() const { return total_index; }
         constexpr const std::array<std::size_t, dim>& pos() const { return pos_m; }
         constexpr Tref operator*() const { return detail::foreach_dim<0, dim>::template dereference<Tref>(0, pos_m, view->dims, view->it); }
-        iterator operator++() {
+        iterator& operator++() {
             detail::foreach_dim<0, dim>::increase(pos_m, view->dims);
             ++total_index;
             return *this;
+        }
+        iterator operator++(int) {
+            iterator previous = *this;
+            ++(*this);
+            return previous;
         }
         constexpr iterator operator+(std::size_t i) const {
             if (total_index + i >= end_index) {
@@ -123,10 +128,10 @@ class View {
         friend class View;
 
       protected:
-        const View* const view = nullptr;
+        const View* view = nullptr;
         std::array<std::size_t, dim> pos_m;
         std::size_t total_index = 0;
-        const std::size_t end_index = 0;
+        std::size_t end_index = 0;
         constexpr const_iterator(const View* const view_p, std::array<std::size_t, dim> pos_p, std::size_t total_index_p, std::size_t end_index_p)
             : view(view_p), pos_m(pos_p), total_index(total_index_p), end_index(end_index_p){};
 
@@ -149,10 +154,15 @@ class View {
         constexpr std::size_t get_index() const { return total_index; }
         constexpr const std::array<std::size_t, dim>& pos() const { return pos_m; }
         constexpr const Tref operator*() const { return detail::foreach_dim<0, dim>::template dereference<Tref>(0, pos_m, view->dims, view->it); }
-        const_iterator operator++() {
+        const_iterator& operator++() {
             detail::foreach_dim<0, dim>::increase(pos_m, view->dims);
             ++total_index;
             return *this;
+        }
+        const_iterator operator++(int) {
+            const_iterator previous = *this;
+            ++(*this);
+            return previous;
         }
         constexpr const_iterator operator+(std::size_t i) const {
             if (total_index + i >= end_index) {
