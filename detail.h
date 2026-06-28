@@ -20,15 +20,23 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdlib>
 #include <stdexcept>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 
 namespace nvector {
 
 struct Slice;
 
 namespace detail {
+
+#ifdef _OPENMP
+#    define NVECTOR_PARALLEL_CONSTEXPR
+#else
+#    define NVECTOR_PARALLEL_CONSTEXPR constexpr
+#endif
 
 template<typename T>
 constexpr T multiply_all() {
@@ -188,11 +196,13 @@ constexpr bool loop_foreach_iterator(Function&& func, Additional&& temp, Arg&& i
 }
 
 template<typename Function, typename Arg, typename... Args>
-constexpr void loop_foreach_view_parallel(Function&& func, Arg&& view, Args&&... views) {
+NVECTOR_PARALLEL_CONSTEXPR void loop_foreach_view_parallel(Function&& func, Arg&& view, Args&&... views) {
     if (!foreach_dim<0, view.dimensions>::all_sizes_equal(view.slices(), views.slices()...)) {
         throw std::runtime_error("dimensions of different views have different sizes");
     }
-#pragma omp parallel for default(shared)
+#ifdef _OPENMP
+#    pragma omp parallel for default(shared)
+#endif
     for (std::size_t i = 0; i < view.total_size(); ++i) {
         std::array<std::size_t, view.dimensions> pos = foreach_dim<0, view.dimensions>::begin();
         foreach_dim<0, view.dimensions>::increase(pos, view.slices(), i);
@@ -207,11 +217,13 @@ constexpr void loop_foreach_view_parallel(Function&& func, Arg&& view, Args&&...
 }
 
 template<typename Function, typename Arg, typename... Args>
-constexpr void loop_foreach_aligned_view_parallel(Function&& func, Arg&& view, Args&&... views) {
+NVECTOR_PARALLEL_CONSTEXPR void loop_foreach_aligned_view_parallel(Function&& func, Arg&& view, Args&&... views) {
     if (!all_values_equal(view.slices(), views.slices()...)) {
         throw std::runtime_error("views have different slices");
     }
-#pragma omp parallel for default(shared)
+#ifdef _OPENMP
+#    pragma omp parallel for default(shared)
+#endif
     for (std::size_t i = 0; i < view.total_size(); ++i) {
         func(i, view[i], views[i]...);
     }
@@ -277,5 +289,7 @@ struct foreach_helper<n, n, Args...> {
 }  // namespace detail
 
 }  // namespace nvector
+
+#undef NVECTOR_PARALLEL_CONSTEXPR
 
 #endif

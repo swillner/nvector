@@ -69,7 +69,7 @@ class View {
     template<std::size_t inner_dim, std::size_t outer_dim>
     using SplitView = View<View<T, inner_dim, Iterator, Tref>, outer_dim, SplitViewHandler<inner_dim>, View<T, inner_dim, Iterator, Tref>>;
 
-    class iterator : public std::iterator<std::output_iterator_tag, T> {
+    class iterator {
         friend class View;
 
       protected:
@@ -84,6 +84,11 @@ class View {
         static constexpr std::size_t dimensions = dim;
         using type = T;
         using reference_type = Tref;
+        using iterator_category = std::output_iterator_tag;
+        using value_type = T;
+        using difference_type = std::ptrdiff_t;
+        using pointer = T*;
+        using reference = Tref;
 
         static constexpr iterator begin(View* view_p) { return {view_p, detail::foreach_dim<0, dim>::begin(), 0, view_p->total_size()}; }
         static constexpr iterator end(View* view_p) {
@@ -114,7 +119,7 @@ class View {
     };
     friend class iterator;
 
-    class const_iterator : public std::iterator<std::output_iterator_tag, T> {
+    class const_iterator {
         friend class View;
 
       protected:
@@ -129,6 +134,11 @@ class View {
         static constexpr std::size_t dimensions = dim;
         using type = T;
         using reference_type = Tref;
+        using iterator_category = std::output_iterator_tag;
+        using value_type = T;
+        using difference_type = std::ptrdiff_t;
+        using pointer = const T*;
+        using reference = const Tref;
 
         static constexpr const_iterator begin(const View* const view_p) { return {view_p, detail::foreach_dim<0, dim>::begin(), 0, view_p->total_size()}; }
         static constexpr const_iterator end(const View* const view_p) {
@@ -274,7 +284,7 @@ class View {
                                                                std::array<Slice, outer_dim> outer_dims,
                                                                const std::array<Slice, dim>& dims) {
             (void)dims;
-            return SplitView<inner_dim, outer_dim>(std::move(SplitViewHandler<inner_dim>(std::move(it), std::move(inner_dims))), std::move(outer_dims));
+            return SplitView<inner_dim, outer_dim>(SplitViewHandler<inner_dim>(std::move(it), std::move(inner_dims)), std::move(outer_dims));
         }
     };
 
@@ -305,7 +315,7 @@ class View {
     View(const View&) = delete;
     View(View&&) noexcept = default;
     View& operator=(View&&) noexcept = default;
-    constexpr View(Iterator it_p, std::array<Slice, dim> dims_p) : it(std::move(it_p)), dims(std::move(dims_p)) {}
+    constexpr View(Iterator it_p, std::array<Slice, dim> dims_p) : dims(std::move(dims_p)), it(std::move(it_p)) {}
 
     template<typename... Args, typename detail::only_for_sizes<Args...>* = nullptr>
     explicit constexpr View(Iterator it_p, Args&&... args) : it(std::move(it_p)) {
@@ -354,7 +364,9 @@ class View {
     template<typename Function>
     void foreach_parallel(Function&& func) {
         const iterator bg = begin();
-#pragma omp parallel for default(shared)
+#ifdef _OPENMP
+#    pragma omp parallel for default(shared)
+#endif
         for (std::size_t i = 0; i < bg.get_end_index(); ++i) {
             iterator it_l = bg + i;
             detail::foreach_dim<0, dim, Tref>::template pass_parameters_void(it_l.pos(), std::forward<Function>(func), *it_l);
