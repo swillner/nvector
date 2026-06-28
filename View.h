@@ -54,7 +54,12 @@ struct Split<false, Args...> {
 template<typename T, std::size_t dim, class Iterator = typename std::vector<T>::iterator, typename Tref = typename std::add_lvalue_reference<T>::type>
 class View {
   public:
-    template<std::size_t inner_dim>
+    using const_reference_type = typename std::conditional<std::is_reference<Tref>::value,
+                                                           typename std::add_lvalue_reference<
+                                                               const typename std::remove_reference<Tref>::type>::type,
+                                                           const Tref>::type;
+
+    template<std::size_t inner_dim, typename Reference>
     class SplitViewHandler {
       protected:
         Iterator it;
@@ -62,12 +67,21 @@ class View {
 
       public:
         constexpr SplitViewHandler(Iterator it_p, std::array<Slice, inner_dim> dims_p) : it(std::move(it_p)), dims(std::move(dims_p)){};
-        View<T, inner_dim, Iterator, Tref> operator[](std::size_t index) { return {it + index, dims}; }
-        constexpr const View<T, inner_dim, Iterator, Tref> operator[](std::size_t index) const { return {it + index, dims}; }
+        View<T, inner_dim, Iterator, Reference> operator[](std::size_t index) { return {it + index, dims}; }
+        constexpr const View<T, inner_dim, Iterator, Reference> operator[](std::size_t index) const { return {it + index, dims}; }
     };
 
+    template<std::size_t inner_dim, std::size_t outer_dim, typename Reference>
+    using SplitViewFor = View<View<T, inner_dim, Iterator, Reference>,
+                              outer_dim,
+                              SplitViewHandler<inner_dim, Reference>,
+                              View<T, inner_dim, Iterator, Reference>>;
+
     template<std::size_t inner_dim, std::size_t outer_dim>
-    using SplitView = View<View<T, inner_dim, Iterator, Tref>, outer_dim, SplitViewHandler<inner_dim>, View<T, inner_dim, Iterator, Tref>>;
+    using SplitView = SplitViewFor<inner_dim, outer_dim, Tref>;
+
+    template<std::size_t inner_dim, std::size_t outer_dim>
+    using ConstSplitView = SplitViewFor<inner_dim, outer_dim, const_reference_type>;
 
     class iterator {
         friend class View;
@@ -138,12 +152,12 @@ class View {
       public:
         static constexpr std::size_t dimensions = dim;
         using type = T;
-        using reference_type = Tref;
+        using reference_type = const_reference_type;
         using iterator_category = std::output_iterator_tag;
         using value_type = T;
         using difference_type = std::ptrdiff_t;
         using pointer = const T*;
-        using reference = const Tref;
+        using reference = const_reference_type;
 
         static constexpr const_iterator begin(const View* const view_p) { return {view_p, detail::foreach_dim<0, dim>::begin(), 0, view_p->total_size()}; }
         static constexpr const_iterator end(const View* const view_p) {
@@ -153,7 +167,9 @@ class View {
         constexpr std::size_t get_end_index() const { return end_index; }
         constexpr std::size_t get_index() const { return total_index; }
         constexpr const std::array<std::size_t, dim>& pos() const { return pos_m; }
-        constexpr const Tref operator*() const { return detail::foreach_dim<0, dim>::template dereference<Tref>(0, pos_m, view->dims, view->it); }
+        constexpr const_reference_type operator*() const {
+            return detail::foreach_dim<0, dim>::template dereference<const_reference_type>(0, pos_m, view->dims, view->it);
+        }
         const_iterator& operator++() {
             detail::foreach_dim<0, dim>::increase(pos_m, view->dims);
             ++total_index;
@@ -195,12 +211,12 @@ class View {
     }
 
     template<std::size_t c, typename... Args>
-    constexpr const Tref i_(std::size_t index, const std::size_t& i, Args&&... args) const noexcept {
+    constexpr const_reference_type i_(std::size_t index, const std::size_t& i, Args&&... args) const noexcept {
         return i_<c + 1>(index + (i + std::get<c>(dims).begin) * std::get<c>(dims).stride, std::forward<Args>(args)...);
     }
 
     template<std::size_t c>
-    constexpr const Tref i_(std::size_t index) const noexcept {
+    constexpr const_reference_type i_(std::size_t index) const noexcept {
         static_assert(c == dim, "wrong number of arguments");
         return it[index];
     }
@@ -220,7 +236,7 @@ class View {
     }
 
     template<std::size_t c, typename... Args>
-    constexpr const Tref at_(std::size_t index, const std::size_t& i, Args&&... args) const {
+    constexpr const_reference_type at_(std::size_t index, const std::size_t& i, Args&&... args) const {
         if (i >= std::get<c>(dims).size) {
             throw std::out_of_range("index out of bounds");
         }
@@ -228,7 +244,7 @@ class View {
     }
 
     template<std::size_t c>
-    constexpr const Tref at_(std::size_t index) const {
+    constexpr const_reference_type at_(std::size_t index) const {
         static_assert(c == dim, "wrong number of arguments");
         return it[index];
     }
@@ -275,46 +291,50 @@ class View {
         static_assert(c == dim, "wrong number of arguments");
     }
 
-    template<std::size_t c, std::size_t inner_c, std::size_t inner_dim, std::size_t outer_c, std::size_t outer_dim, bool... Args>
+    template<typename Reference, std::size_t c, std::size_t inner_c, std::size_t inner_dim, std::size_t outer_c, std::size_t outer_dim, bool... Args>
     struct splitter {
-        static constexpr SplitView<inner_dim, outer_dim> split(Iterator it,
-                                                               std::array<Slice, inner_dim> inner_dims,
-                                                               std::array<Slice, outer_dim> outer_dims,
-                                                               const std::array<Slice, dim>& dims);
+        using split_view_type = SplitViewFor<inner_dim, outer_dim, Reference>;
+        static constexpr split_view_type split(Iterator it,
+                                               std::array<Slice, inner_dim> inner_dims,
+                                               std::array<Slice, outer_dim> outer_dims,
+                                               const std::array<Slice, dim>& dims);
     };
 
-    template<std::size_t c, std::size_t inner_c, std::size_t inner_dim, std::size_t outer_c, std::size_t outer_dim, bool... Args>
-    struct splitter<c, inner_c, inner_dim, outer_c, outer_dim, true, Args...> {
-        static constexpr SplitView<inner_dim, outer_dim> split(Iterator it,
-                                                               std::array<Slice, inner_dim> inner_dims,
-                                                               std::array<Slice, outer_dim> outer_dims,
-                                                               const std::array<Slice, dim>& dims) {
+    template<typename Reference, std::size_t c, std::size_t inner_c, std::size_t inner_dim, std::size_t outer_c, std::size_t outer_dim, bool... Args>
+    struct splitter<Reference, c, inner_c, inner_dim, outer_c, outer_dim, true, Args...> {
+        using split_view_type = SplitViewFor<inner_dim, outer_dim, Reference>;
+        static constexpr split_view_type split(Iterator it,
+                                               std::array<Slice, inner_dim> inner_dims,
+                                               std::array<Slice, outer_dim> outer_dims,
+                                               const std::array<Slice, dim>& dims) {
             std::get<inner_c>(inner_dims) = std::get<c>(dims);
-            return splitter<c + 1, inner_c + 1, inner_dim, outer_c, outer_dim, Args...>::split(std::move(it), std::move(inner_dims), std::move(outer_dims),
-                                                                                               dims);
+            return splitter<Reference, c + 1, inner_c + 1, inner_dim, outer_c, outer_dim, Args...>::split(std::move(it), std::move(inner_dims),
+                                                                                                          std::move(outer_dims), dims);
         }
     };
 
-    template<std::size_t c, std::size_t inner_c, std::size_t inner_dim, std::size_t outer_c, std::size_t outer_dim, bool... Args>
-    struct splitter<c, inner_c, inner_dim, outer_c, outer_dim, false, Args...> {
-        static constexpr SplitView<inner_dim, outer_dim> split(Iterator it,
-                                                               std::array<Slice, inner_dim> inner_dims,
-                                                               std::array<Slice, outer_dim> outer_dims,
-                                                               const std::array<Slice, dim>& dims) {
+    template<typename Reference, std::size_t c, std::size_t inner_c, std::size_t inner_dim, std::size_t outer_c, std::size_t outer_dim, bool... Args>
+    struct splitter<Reference, c, inner_c, inner_dim, outer_c, outer_dim, false, Args...> {
+        using split_view_type = SplitViewFor<inner_dim, outer_dim, Reference>;
+        static constexpr split_view_type split(Iterator it,
+                                               std::array<Slice, inner_dim> inner_dims,
+                                               std::array<Slice, outer_dim> outer_dims,
+                                               const std::array<Slice, dim>& dims) {
             std::get<outer_c>(outer_dims) = std::get<c>(dims);
-            return splitter<c + 1, inner_c, inner_dim, outer_c + 1, outer_dim, Args...>::split(std::move(it), std::move(inner_dims), std::move(outer_dims),
-                                                                                               dims);
+            return splitter<Reference, c + 1, inner_c, inner_dim, outer_c + 1, outer_dim, Args...>::split(std::move(it), std::move(inner_dims),
+                                                                                                          std::move(outer_dims), dims);
         }
     };
 
-    template<std::size_t c, std::size_t inner_c, std::size_t inner_dim, std::size_t outer_c, std::size_t outer_dim>
-    struct splitter<c, inner_c, inner_dim, outer_c, outer_dim> {
-        static constexpr SplitView<inner_dim, outer_dim> split(Iterator it,
-                                                               std::array<Slice, inner_dim> inner_dims,
-                                                               std::array<Slice, outer_dim> outer_dims,
-                                                               const std::array<Slice, dim>& dims) {
+    template<typename Reference, std::size_t c, std::size_t inner_c, std::size_t inner_dim, std::size_t outer_c, std::size_t outer_dim>
+    struct splitter<Reference, c, inner_c, inner_dim, outer_c, outer_dim> {
+        using split_view_type = SplitViewFor<inner_dim, outer_dim, Reference>;
+        static constexpr split_view_type split(Iterator it,
+                                               std::array<Slice, inner_dim> inner_dims,
+                                               std::array<Slice, outer_dim> outer_dims,
+                                               const std::array<Slice, dim>& dims) {
             (void)dims;
-            return SplitView<inner_dim, outer_dim>(SplitViewHandler<inner_dim>(std::move(it), std::move(inner_dims)), std::move(outer_dims));
+            return split_view_type(SplitViewHandler<inner_dim, Reference>(std::move(it), std::move(inner_dims)), std::move(outer_dims));
         }
     };
 
@@ -329,7 +349,16 @@ class View {
             static_assert(inner_dim + outer_dim == dim, "wrong number of arguments");
             std::array<Slice, inner_dim> inner_dims;
             std::array<Slice, outer_dim> outer_dims;
-            return splitter<0, 0, inner_dim, 0, outer_dim, Args...>::split(std::move(it), std::move(inner_dims), std::move(outer_dims), std::move(dims));
+            return splitter<Tref, 0, 0, inner_dim, 0, outer_dim, Args...>::split(std::move(it), std::move(inner_dims), std::move(outer_dims), std::move(dims));
+        }
+        static constexpr ConstSplitView<Split<Args...>::inner_dim, Split<Args...>::outer_dim> split_const(Iterator it, const std::array<Slice, dim>& dims) {
+            const std::size_t inner_dim = Split<Args...>::inner_dim;
+            const std::size_t outer_dim = Split<Args...>::outer_dim;
+            static_assert(inner_dim + outer_dim == dim, "wrong number of arguments");
+            std::array<Slice, inner_dim> inner_dims;
+            std::array<Slice, outer_dim> outer_dims;
+            return splitter<const_reference_type, 0, 0, inner_dim, 0, outer_dim, Args...>::split(std::move(it), std::move(inner_dims), std::move(outer_dims),
+                                                                                                 std::move(dims));
         }
     };
 
@@ -368,13 +397,13 @@ class View {
     }
 
     template<bool... Args>
-    constexpr SplitView<Split<Args...>::inner_dim, Split<Args...>::outer_dim> split() const {
-        return splitter_helper<Split<Args...>>::split(it, dims);
+    constexpr ConstSplitView<Split<Args...>::inner_dim, Split<Args...>::outer_dim> split() const {
+        return splitter_helper<Split<Args...>>::split_const(it, dims);
     }
 
     template<typename Splittype>
-    constexpr SplitView<Splittype::inner_dim, Splittype::outer_dim> split() const {
-        return splitter_helper<Splittype>::split(it, dims);
+    constexpr ConstSplitView<Splittype::inner_dim, Splittype::outer_dim> split() const {
+        return splitter_helper<Splittype>::split_const(it, dims);
     }
 
     template<typename Function>
@@ -416,7 +445,7 @@ class View {
     }
 
     template<typename... Args>
-    constexpr const Tref operator()(Args&&... args) const noexcept {
+    constexpr const_reference_type operator()(Args&&... args) const noexcept {
         return i_<0>(0, std::forward<Args>(args)...);
     }
 
@@ -426,7 +455,7 @@ class View {
     }
 
     template<typename... Args>
-    constexpr const Tref at(Args&&... args) const {
+    constexpr const_reference_type at(Args&&... args) const {
         return at_<0>(0, std::forward<Args>(args)...);
     }
 
@@ -448,7 +477,7 @@ class View {
 
     constexpr std::size_t total_size() const { return detail::foreach_dim<0, dim>::total_size(dims); }
     Tref operator[](std::size_t i) { return it[i]; }
-    constexpr const Tref operator[](std::size_t i) const { return it[i]; }
+    constexpr const_reference_type operator[](std::size_t i) const { return it[i]; }
 
     void reset(const T& initial_value) { std::fill(iterator::begin(this), iterator::end(this), initial_value); }
 
